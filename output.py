@@ -22,7 +22,14 @@ def write_route_csv(
     The first row is the depot (stop 0) with 0 travel time.
     The last row is the return to depot.
     """
-    with open(filename, "w", newline="", encoding="utf-8") as f:
+    try:
+        f_handle = open(filename, "w", newline="", encoding="utf-8")
+    except PermissionError:
+        raise RuntimeError(f"Permission denied writing route CSV: {filename}")
+    except OSError as exc:
+        raise RuntimeError(f"Could not write route CSV '{filename}': {exc}")
+
+    with f_handle as f:
         writer = csv.writer(f)
         writer.writerow([
             "stop", "name", "address", "mobile_phone",
@@ -98,9 +105,15 @@ def write_route_kml(
     # minidom adds an extra XML declaration line — keep only one
     lines = pretty.splitlines()
     output = "\n".join(lines[1:]) if lines[0].startswith("<?xml") else pretty
-    with open(filename, "w", encoding="utf-8") as f:
-        f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
-        f.write(output)
+
+    try:
+        with open(filename, "w", encoding="utf-8") as f:
+            f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            f.write(output)
+    except PermissionError:
+        raise RuntimeError(f"Permission denied writing KML file: {filename}")
+    except OSError as exc:
+        raise RuntimeError(f"Could not write KML file '{filename}': {exc}")
 
 
 # ── KML style helpers ──────────────────────────────────────────────────────────

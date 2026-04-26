@@ -45,18 +45,36 @@ from output import write_route_csv, write_route_kml
 
 def read_locations(path: str) -> list[dict]:
     """Parse a CSV with columns name, address, mobile phone into a list of dicts."""
+    try:
+        f_handle = open(path, newline="", encoding="utf-8")
+    except FileNotFoundError:
+        sys.exit(f"Input file not found: {path}")
+    except PermissionError:
+        sys.exit(f"Permission denied reading file: {path}")
+
     locations = []
-    with open(path, newline="", encoding="utf-8") as f:
+    with f_handle as f:
         reader = csv.DictReader(f)
         required = {"name", "address", "mobile phone"}
-        if not required.issubset(set(reader.fieldnames or [])):
-            sys.exit(f"Input CSV must have columns: {', '.join(sorted(required))}")
-        for row in reader:
+        missing = required - set(reader.fieldnames or [])
+        if missing:
+            sys.exit(
+                f"Input CSV is missing column(s): {', '.join(sorted(missing))}\n"
+                f"Required columns: name, address, mobile phone"
+            )
+        for row_num, row in enumerate(reader, start=2):
+            name = row["name"].strip()
+            address = row["address"].strip()
+            if not name:
+                sys.exit(f"Row {row_num}: 'name' must not be empty.")
+            if not address:
+                sys.exit(f"Row {row_num}: 'address' must not be empty.")
             locations.append({
-                "name": row["name"].strip(),
-                "address": row["address"].strip(),
+                "name": name,
+                "address": address,
                 "mobile_phone": row["mobile phone"].strip(),
             })
+
     if len(locations) < 2:
         sys.exit("Need at least 2 locations (depot + 1 delivery stop).")
     return locations
@@ -91,26 +109,30 @@ def main() -> None:
     # 1. Load locations
     locations = read_locations(args.input)
     n = len(locations)
-    if args.depot >= n:
+    if args.depot < 0 or args.depot >= n:
         sys.exit(f"--depot {args.depot} is out of range (CSV has {n} locations, indices 0–{n-1}).")
 
     print(f"Loaded {n} locations  (depot = '{locations[args.depot]['name']}')")
 
-    # 2. Geocode addresses → lat/lng (needed for KML markers)
-    print("Geocoding addresses …")
-    geocode_locations(locations, args.api_key)
+    try:
+        # 2. Geocode addresses → lat/lng (needed for KML markers)
+        print("Geocoding addresses …")
+        geocode_locations(locations, args.api_key)
 
-    # 3. Build travel-time matrix via Google Distance Matrix API
-    print(f"Fetching {n}×{n} travel-time matrix from Google Distance Matrix API …")
-    time_matrix = build_time_matrix(locations, args.api_key)
+        # 3. Build travel-time matrix via Google Distance Matrix API
+        print(f"Fetching {n}×{n} travel-time matrix from Google Distance Matrix API …")
+        time_matrix = build_time_matrix(locations, args.api_key)
 
-    # 4. Solve TSP (minimise total travel time)
-    print("Running OR-Tools TSP solver …")
-    route, total_seconds = solve_tsp(time_matrix, depot=args.depot)
+        # 4. Solve TSP (minimise total travel time)
+        print("Running OR-Tools TSP solver …")
+        route, total_seconds = solve_tsp(time_matrix, depot=args.depot)
 
-    # 5. Write outputs
-    write_route_csv(locations, route, time_matrix, args.output_csv)
-    write_route_kml(locations, route, args.output_kml)
+        # 5. Write outputs
+        write_route_csv(locations, route, time_matrix, args.output_csv)
+        write_route_kml(locations, route, args.output_kml)
+
+    except RuntimeError as exc:
+        sys.exit(f"Error: {exc}")
 
     # 6. Print summary
     print()
