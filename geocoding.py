@@ -1,12 +1,16 @@
 """
 Geocodes a list of address strings to lat/lng using the Google Geocoding API.
 Used only for KML output — the Distance Matrix API accepts address strings directly.
+
+When an address cannot be found, the Places Autocomplete API is queried to
+suggest up to 3 similar addresses that Google Maps does recognise.
 """
 
 import time
 import requests
 
-_API_URL = "https://maps.googleapis.com/maps/api/geocode/json"
+_GEOCODE_URL = "https://maps.googleapis.com/maps/api/geocode/json"
+_AUTOCOMPLETE_URL = "https://maps.googleapis.com/maps/api/place/autocomplete/json"
 _QPS_DELAY = 0.05   # stay well under the 50 QPS free-tier limit
 
 
@@ -24,7 +28,7 @@ def geocode_locations(locations: list[dict], api_key: str) -> None:
         address = loc["address"]
         try:
             resp = requests.get(
-                _API_URL,
+                _GEOCODE_URL,
                 params={"address": address, "key": api_key},
                 timeout=10,
             )
@@ -54,10 +58,13 @@ def geocode_locations(locations: list[dict], api_key: str) -> None:
             loc["lat"] = coords["lat"]
             loc["lng"] = coords["lng"]
         elif status == "ZERO_RESULTS":
-            raise RuntimeError(
-                f"No location found for address: '{address}'. "
-                "Try adding a city, state, or postal code."
-            )
+            suggestions = _suggest_addresses(address, api_key)
+            msg = f"No location found for address: '{address}'."
+            if suggestions:
+                msg += "\n  Did you mean:\n" + "\n".join(f"    • {s}" for s in suggestions)
+            else:
+                msg += " Try adding a city, state, or postal code."
+            raise RuntimeError(msg)
         elif status == "REQUEST_DENIED":
             raise RuntimeError(
                 "Geocoding API request denied. "
@@ -79,3 +86,25 @@ def geocode_locations(locations: list[dict], api_key: str) -> None:
             )
 
         time.sleep(_QPS_DELAY)
+
+
+def _suggest_addresses(address: str, api_key: str) -> list[str]:
+    """Return up to 3 address suggestions using the Places Autocomplete API.
+
+    Called only when geocoding returns ZERO_RESULTS. Failures are silently
+    ignored so that a suggestion error never masks the original geocoding error.
+    Requires the Places API to be enabled on the same key.
+    """
+    try:
+        resp = requests.get(
+            _AUTOCOMPLETE_URL,
+            params={"input": address, "types": "address", "key": api_key},
+            timeout=10,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if data.get("status") == "OK":
+            return [p["description"] for p in data.get("predictions", [])[:3]]
+    except Exception:
+        pass  # suggestions are best-effort; never fail the error path
+    return []
